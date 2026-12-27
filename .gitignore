@@ -1,0 +1,38 @@
+
+# Python
+**/venv/
+**/.venv/
+**/__pycache__/
+*.pyc
+
+# Node.js
+**/node_modules/
+**/dist/
+
+# Secrets
+**/.env
+**/.env.*
+!**/.env.example
+
+# Temporary uploads
+**/uploads/
+**/downloads/
+
+# Git repositories inside copied folders
+**/.git/
+
+# IDE and system files
+**/.vscode/
+**/.idea/
+.DS_Store
+Thumbs.db
+
+# Local database and test videos
+Backend/AI-Video-Analyzer-Backend/database.json
+Backend/AI-Video-Analyzer-Backend/downloades/
+
+# Duplicate frontend version
+Frontend/AI-Video-Analyzer-Frontend/project/
+
+# Extra root lockfile
+Frontend/package-lock.json
