@@ -148,6 +148,48 @@ export const api = {
     return data.media || data;
   },
 
+  // --------------------------------------------------
+  // PASTE TRANSCRIPT
+  // --------------------------------------------------
+
+  async ingestTranscript(
+    transcript,
+    title = 'Pasted Transcript',
+    language = 'english'
+  ) {
+    if (!transcript || !transcript.trim()) {
+      throw new Error('Please paste a transcript.');
+    }
+
+    const res = await fetch(
+      `${BASE_URL}/api/ingest/transcript`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          transcript: transcript.trim(),
+          title,
+          language
+        })
+      }
+    );
+
+    if (!res.ok) {
+      throw new Error(
+        await getErrorMessage(
+          res,
+          'Transcript processing failed.'
+        )
+      );
+    }
+
+    const data = await res.json();
+
+    return data.media || data;
+  },
+
   async updateNotes(mediaId, notes) {
     if (!mediaId) {
       throw new Error('A video ID is required to update notes.');

@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   UploadCloud,
   Link as LinkIcon,
+  FileText,
   CheckCircle2,
   AlertCircle,
   Sparkles,
@@ -19,10 +20,17 @@ export const IngestPage = () => {
   const navigate = useNavigate();
 
   const [activeTab, setActiveTab] = useState('file');
+
   const [url, setUrl] = useState('');
   const [selectedFile, setSelectedFile] = useState(null);
+
+  const [transcript, setTranscript] = useState('');
+  const [transcriptTitle, setTranscriptTitle] = useState('');
+
   const [fileError, setFileError] = useState('');
   const [urlError, setUrlError] = useState('');
+  const [transcriptError, setTranscriptError] = useState('');
+
   const [isProcessing, setIsProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
 
@@ -78,7 +86,7 @@ export const IngestPage = () => {
     }
   };
 
-  // Extract the media ID from different possible API response formats
+  // Extract media ID from API response
   const getMediaId = (result) => {
     return (
       result?.id ??
@@ -125,9 +133,10 @@ export const IngestPage = () => {
     );
   };
 
-  // Start video ingestion
+  // Start ingestion
   const handleStartIngest = async () => {
-    // Validate URL or file
+
+    // Validate URL
     if (activeTab === 'url') {
       const error = validateUrl(url);
 
@@ -137,19 +146,40 @@ export const IngestPage = () => {
       }
 
       setUrlError('');
-    } else {
+    }
+
+    // Validate file
+    if (activeTab === 'file') {
       if (!selectedFile) {
-        setFileError('Please select a video file before starting ingestion.');
+        setFileError(
+          'Please select a video file before starting ingestion.'
+        );
         return;
       }
 
       setFileError('');
     }
 
+    // Validate transcript
+    if (activeTab === 'transcript') {
+      if (!transcript.trim()) {
+        setTranscriptError('Please paste a transcript before starting.');
+        return;
+      }
+
+      if (transcript.trim().length > 65000) {
+        setTranscriptError(
+          'Transcript is too long. Maximum 65,000 characters.'
+        );
+        return;
+      }
+
+      setTranscriptError('');
+    }
+
     setIsProcessing(true);
     setProgress(10);
 
-    // Progress indicator
     const progressTimer = setInterval(() => {
       setProgress((previous) =>
         previous < 85 ? previous + 10 : previous
@@ -162,14 +192,24 @@ export const IngestPage = () => {
       // File upload
       if (activeTab === 'file') {
         result = await api.uploadFile(selectedFile);
-      } else {
-        // YouTube / video URL ingestion
+      }
+
+      // YouTube / video URL
+      else if (activeTab === 'url') {
         result = await api.ingestUrl(url.trim(), options);
+      }
+
+      // Pasted transcript
+      else if (activeTab === 'transcript') {
+        result = await api.ingestTranscript(
+          transcript,
+          transcriptTitle.trim() || 'Pasted Transcript'
+        );
       }
 
       console.log('[IngestPage] Ingestion response:', result);
 
-      // Extract the newly created video's ID
+      // Extract newly created media ID
       const newMediaId = getMediaId(result);
 
       if (
@@ -184,14 +224,13 @@ export const IngestPage = () => {
 
       const mediaId = String(newMediaId).trim();
 
-      // Get the new video's title
+      // Get media title
       const videoTitle = getVideoTitle(result);
 
-      // IMPORTANT:
-      // Change the active video only after successful ingestion.
+      // Update active media only after successful ingestion
       localStorage.setItem('activeMediaId', mediaId);
 
-      // Save the source URL for the currently active video
+      // Save source URL only for URL ingestion
       const videoSource =
         activeTab === 'url'
           ? url.trim()
@@ -205,22 +244,21 @@ export const IngestPage = () => {
 
       localStorage.setItem('activeVideoUrl', videoSource);
 
-      // Prevent an old video's title from remaining in storage
       if (videoTitle) {
         localStorage.setItem('activeVideoTitle', videoTitle);
       } else {
         localStorage.removeItem('activeVideoTitle');
       }
 
-      // Notify Navbar and other components that the active video changed
+      // Notify other components
       window.dispatchEvent(new Event('activeMediaChanged'));
 
       clearInterval(progressTimer);
       setProgress(100);
 
-      console.log('[IngestPage] Active video changed to:', mediaId);
+      console.log('[IngestPage] Active media changed to:', mediaId);
 
-      // Navigate to Chat with the newly ingested video ID
+      // Navigate to chat
       setTimeout(() => {
         setIsProcessing(false);
 
@@ -237,8 +275,10 @@ export const IngestPage = () => {
 
       if (activeTab === 'file') {
         setFileError(error.message || 'Ingestion failed');
-      } else {
+      } else if (activeTab === 'url') {
         setUrlError(error.message || 'Ingestion failed');
+      } else {
+        setTranscriptError(error.message || 'Ingestion failed');
       }
     }
   };
@@ -260,7 +300,7 @@ export const IngestPage = () => {
             </h1>
 
             <p className="text-sm text-[var(--color-text-body)] mt-1">
-              Upload or import video lectures for AI processing and summarization.
+              Upload or import video lectures and transcripts for AI processing.
             </p>
           </div>
         </div>
@@ -273,15 +313,17 @@ export const IngestPage = () => {
         >
 
           {/* METHOD TABS */}
-          <div className="flex items-center gap-1.5 p-1 bg-white/60 border border-[var(--color-border)] rounded-xl max-w-sm">
+          <div className="flex flex-wrap items-center gap-1.5 p-1 bg-white/60 border border-[var(--color-border)] rounded-xl w-full sm:w-fit">
 
+            {/* FILE TAB */}
             <button
               type="button"
               onClick={() => {
                 setActiveTab('file');
                 setUrlError('');
+                setTranscriptError('');
               }}
-              className={`flex-1 py-2 rounded-lg text-xs font-semibold text-center flex items-center justify-center gap-2 transition-all duration-300 ${
+              className={`flex-1 py-2 px-3 rounded-lg text-xs font-semibold text-center flex items-center justify-center gap-2 transition-all duration-300 ${
                 activeTab === 'file'
                   ? 'bg-[var(--color-primary)] text-white shadow-md shadow-[var(--color-primary)]/30'
                   : 'text-[var(--color-text-body)] hover:text-[var(--color-primary)] hover:bg-white'
@@ -291,13 +333,15 @@ export const IngestPage = () => {
               File Upload
             </button>
 
+            {/* URL TAB */}
             <button
               type="button"
               onClick={() => {
                 setActiveTab('url');
                 setFileError('');
+                setTranscriptError('');
               }}
-              className={`flex-1 py-2 rounded-lg text-xs font-semibold text-center flex items-center justify-center gap-2 transition-all duration-300 ${
+              className={`flex-1 py-2 px-3 rounded-lg text-xs font-semibold text-center flex items-center justify-center gap-2 transition-all duration-300 ${
                 activeTab === 'url'
                   ? 'bg-[var(--color-secondary)] text-white shadow-md shadow-[var(--color-secondary)]/30'
                   : 'text-[var(--color-text-body)] hover:text-[var(--color-secondary)] hover:bg-white'
@@ -305,6 +349,24 @@ export const IngestPage = () => {
             >
               <LinkIcon className="w-4 h-4" />
               Video URL
+            </button>
+
+            {/* TRANSCRIPT TAB */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('transcript');
+                setFileError('');
+                setUrlError('');
+              }}
+              className={`flex-1 py-2 px-3 rounded-lg text-xs font-semibold text-center flex items-center justify-center gap-2 transition-all duration-300 ${
+                activeTab === 'transcript'
+                  ? 'bg-[var(--color-primary)] text-white shadow-md shadow-[var(--color-primary)]/30'
+                  : 'text-[var(--color-text-body)] hover:text-[var(--color-primary)] hover:bg-white'
+              }`}
+            >
+              <FileText className="w-4 h-4" />
+              Paste Transcript
             </button>
           </div>
 
@@ -382,6 +444,72 @@ export const IngestPage = () => {
             </div>
           )}
 
+          {/* PASTE TRANSCRIPT */}
+          {activeTab === 'transcript' && (
+            <div className="space-y-4">
+
+              <div className="space-y-2">
+                <label
+                  htmlFor="transcript-title"
+                  className="block text-sm font-semibold text-[var(--color-text)]"
+                >
+                  Transcript Title
+                </label>
+
+                <input
+                  id="transcript-title"
+                  type="text"
+                  value={transcriptTitle}
+                  onChange={(e) => setTranscriptTitle(e.target.value)}
+                  placeholder="Enter lecture or video title"
+                  className="input-glass"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label
+                  htmlFor="transcript-input"
+                  className="block text-sm font-semibold text-[var(--color-text)]"
+                >
+                  Paste Your Transcript
+                </label>
+
+                <textarea
+                  id="transcript-input"
+                  value={transcript}
+                  onChange={(e) => {
+                    setTranscript(e.target.value);
+                    if (transcriptError) setTranscriptError('');
+                  }}
+                  placeholder="Paste your video or lecture transcript here..."
+                  rows={12}
+                  maxLength={65000}
+                  className="input-glass w-full resize-y min-h-[220px] p-4"
+                />
+
+                <div className="flex justify-between text-xs text-[var(--color-text-muted)]">
+                  <span>Maximum 65,000 characters</span>
+                  <span>{transcript.length.toLocaleString()} / 65,000</span>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[var(--color-secondary)]/30 bg-white/50 p-4">
+                <p className="text-sm text-[var(--color-text-body)]">
+                  <strong>How it works:</strong> Paste your transcript and
+                  OmniVideo will generate study materials such as summaries,
+                  key takeaways, chapters, flashcards and quiz questions.
+                </p>
+              </div>
+
+              {transcriptError && (
+                <p className="text-[var(--color-primary)] text-sm mt-1 flex items-center gap-1.5 font-medium">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{transcriptError}</span>
+                </p>
+              )}
+            </div>
+          )}
+
           {/* PROCESSING PIPELINE OPTIONS */}
           <div className="space-y-4 pt-2">
             <h3 className="text-sm font-bold text-[var(--color-text)] uppercase tracking-wider">
@@ -454,7 +582,8 @@ export const IngestPage = () => {
               disabled={
                 isProcessing ||
                 (activeTab === 'file' && !selectedFile) ||
-                (activeTab === 'url' && !url.trim())
+                (activeTab === 'url' && !url.trim()) ||
+                (activeTab === 'transcript' && !transcript.trim())
               }
               onClick={handleStartIngest}
               className="btn-primary flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"

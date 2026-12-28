@@ -1,3 +1,4 @@
+
 import os
 import re
 import json
@@ -108,7 +109,7 @@ def extract_title_from_url_or_filename(input_str: str) -> str:
 # ---------------------------------------------------------
 
 def _gemini_generate(prompt: str, response_json: bool = False) -> str:
-    """Generate a response using Gemini with bounded retries for temporary errors."""
+    """Generate a response using Gemini with bounded retries."""
     import random
     import time
     import requests
@@ -262,6 +263,106 @@ def _empty_study_material() -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------
+# FALLBACK CHAPTER GENERATOR
+# ---------------------------------------------------------
+
+def _generate_fallback_chapters(
+    transcript: str,
+    sentences: List[str]
+) -> List[Dict[str, Any]]:
+    """
+    Generate chapters from transcript text.
+
+    Use real timestamps when available.
+    Otherwise create text-based sections without inventing timestamps.
+    """
+
+    chapters = []
+
+    timestamped_lines = [
+        line.strip()
+        for line in transcript.splitlines()
+        if re.match(r"^\[\d{1,2}:\d{2}(?::\d{2})?\]", line.strip())
+    ]
+
+    # Timestamp-based chapters
+    if timestamped_lines:
+
+        group_size = max(1, (len(timestamped_lines) + 3) // 4)
+
+        for index in range(0, len(timestamped_lines), group_size):
+
+            group = timestamped_lines[index:index + group_size]
+
+            first_match = re.match(r"^\[(.*?)\]", group[0])
+            last_match = re.match(r"^\[(.*?)\]", group[-1])
+
+            if not first_match or not last_match:
+                continue
+
+            start_time = first_match.group(1)
+            end_time = last_match.group(1)
+
+            chapter_text = " ".join(
+                re.sub(r"^\[.*?\]\s*", "", line)
+                for line in group
+            ).strip()
+
+            if not chapter_text:
+                continue
+
+            words = chapter_text.split()
+            chapter_title = " ".join(words[:8])
+
+            if len(words) > 8:
+                chapter_title += "..."
+
+            chapters.append({
+                "id": len(chapters) + 1,
+                "title": chapter_title,
+                "time": f"{start_time} - {end_time}",
+                "summary": chapter_text[:500]
+            })
+
+        return chapters
+
+    # Text-based chapters when timestamps are not available.
+    if not sentences:
+        return chapters
+
+    chapter_count = min(4, len(sentences))
+
+    group_size = (
+        len(sentences) + chapter_count - 1
+    ) // chapter_count
+
+    for index in range(0, len(sentences), group_size):
+
+        group = sentences[index:index + group_size]
+
+        chapter_text = " ".join(group).strip()
+
+        if not chapter_text:
+            continue
+
+        words = chapter_text.split()
+
+        chapter_title = " ".join(words[:8])
+
+        if len(words) > 8:
+            chapter_title += "..."
+
+        chapters.append({
+            "id": len(chapters) + 1,
+            "title": chapter_title,
+            "time": "Text-based section",
+            "summary": chapter_text[:500]
+        })
+
+    return chapters
+
+
+# ---------------------------------------------------------
 # TRANSCRIPT-BASED FLASHCARDS AND QUIZ
 # ---------------------------------------------------------
 
@@ -270,8 +371,7 @@ def _transcript_study_material(
     title: str
 ) -> Dict[str, Any]:
     """
-    Generate study material using only the supplied video's transcript.
-    Never create generic or unrelated flashcards and quiz questions.
+    Generate study material using only the supplied transcript.
     """
 
     if not transcript or not transcript.strip():
@@ -374,7 +474,7 @@ TRANSCRIPT:
             if not isinstance(quiz, list):
                 quiz = []
 
-            # Validate flashcards and remove duplicate questions.
+            # Validate flashcards.
             valid_flashcards = []
             seen_flashcard_questions = set()
 
@@ -409,7 +509,7 @@ TRANSCRIPT:
                     "answer": answer_text
                 })
 
-            # Validate quiz questions and remove duplicates.
+            # Validate quiz questions.
             valid_quiz = []
             seen_quiz_questions = set()
 
@@ -451,7 +551,6 @@ TRANSCRIPT:
 
                 seen_quiz_questions.add(normalized_question)
 
-                # Remove duplicate options.
                 normalized_options = [
                     option.strip().casefold() for option in options
                 ]
@@ -467,19 +566,37 @@ TRANSCRIPT:
                     "explanation": str(question.get("explanation", ""))
                 })
 
-            # Validate chapters.
+            # Validate Gemini chapters.
             valid_chapters = []
 
             for index, chapter in enumerate(chapters, start=1):
                 if not isinstance(chapter, dict):
                     continue
 
+                chapter_title = str(
+                    chapter.get("title", f"Chapter {index}")
+                ).strip()
+
+                chapter_summary = str(
+                    chapter.get("summary", "")
+                ).strip()
+
+                if not chapter_title or not chapter_summary:
+                    continue
+
                 valid_chapters.append({
-                    "id": index,
-                    "title": str(chapter.get("title", f"Chapter {index}")),
+                    "id": len(valid_chapters) + 1,
+                    "title": chapter_title,
                     "time": str(chapter.get("time", "")),
-                    "summary": str(chapter.get("summary", ""))
+                    "summary": chapter_summary
                 })
+
+            # If Gemini did not generate chapters, use the transcript fallback.
+            if not valid_chapters:
+                valid_chapters = _generate_fallback_chapters(
+                    transcript,
+                    _transcript_sentences(transcript)
+                )
 
             return {
                 "summary": summary.strip(),
@@ -535,7 +652,6 @@ TRANSCRIPT:
         "video", "speaker", "actually", "really", "thing", "things"
     }
 
-    # Keep one meaningful target term from each distinct sentence.
     candidates = []
     seen_sentence_text = set()
     seen_target_words = set()
@@ -653,7 +769,6 @@ TRANSCRIPT:
             flags=re.IGNORECASE
         )
 
-        # Distractors come from other terms in this video's transcript.
         options = [answer]
 
         for other_index, other_item in enumerate(quiz_candidates):
@@ -692,40 +807,10 @@ TRANSCRIPT:
     # FALLBACK CHAPTERS
     # -----------------------------------------------------
 
-    timestamped_lines = [
-        line.strip()
-        for line in transcript.splitlines()
-        if re.match(r"^\[\d{1,2}:\d{2}", line.strip())
-    ]
-
-    chapters = []
-
-    if timestamped_lines:
-        group_size = max(1, (len(timestamped_lines) + 3) // 4)
-
-        for index in range(0, len(timestamped_lines), group_size):
-            group = timestamped_lines[index:index + group_size]
-
-            first_match = re.match(r"^\[(.*?)\]", group[0])
-            last_match = re.match(r"^\[(.*?)\]", group[-1])
-
-            if not first_match or not last_match:
-                continue
-
-            start_time = first_match.group(1)
-            end_time = last_match.group(1)
-
-            chapter_text = " ".join(
-                re.sub(r"^\[.*?\]\s*", "", line)
-                for line in group
-            )
-
-            chapters.append({
-                "id": len(chapters) + 1,
-                "title": chapter_text[:55].strip(),
-                "time": f"{start_time} - {end_time}",
-                "summary": chapter_text[:350]
-            })
+    chapters = _generate_fallback_chapters(
+        transcript,
+        sentences
+    )
 
     return {
         "summary": summary or "Not enough transcript text to create a summary.",
@@ -737,6 +822,52 @@ TRANSCRIPT:
         "keyDecisions": "No decisions were clearly identified.",
         "openQuestions": "No open questions were clearly identified."
     }
+
+
+# ---------------------------------------------------------
+# ANALYZE A PASTED TRANSCRIPT
+# ---------------------------------------------------------
+
+def analyze_pasted_transcript(
+    transcript: str,
+    title: str = "Pasted Transcript"
+) -> Dict[str, Any]:
+    """Generate study materials directly from transcript text."""
+
+    if not isinstance(transcript, str) or not transcript.strip():
+        raise ValueError("Transcript cannot be empty.")
+
+    transcript = transcript.strip()
+    title = (
+        title.strip()
+        if isinstance(title, str) and title.strip()
+        else "Pasted Transcript"
+    )
+
+    study = _transcript_study_material(transcript, title)
+
+    if not study.get("summary"):
+        raise ValueError(
+            "Could not generate study materials. Please provide a longer transcript."
+        )
+
+    return {
+        "title": title,
+        "summary": study["summary"],
+        "keyTakeaways": study["keyTakeaways"],
+        "chapters": study["chapters"],
+        "flashcards": study["flashcards"],
+        "quiz": study["quiz"],
+        "tags": ["#Education", "#VideoLearning", "#StudyNotes"],
+        "thumbnail": "",
+        "transcript": transcript,
+        "transcriptAvailable": True,
+        "actionItems": study["actionItems"],
+        "keyDecisions": study["keyDecisions"],
+        "openQuestions": study["openQuestions"],
+        "notes": f"Study notes for '{title}'.\n\n{study['summary']}"
+    }
+
 
 # ---------------------------------------------------------
 # MAIN VIDEO ANALYSIS FUNCTION
@@ -758,7 +889,6 @@ def analyze_and_summarize_video(
 
     youtube_thumbnail = None
 
-    # Get the real YouTube title and thumbnail.
     video_id = extract_youtube_video_id(source or "")
 
     if video_id:
@@ -772,7 +902,6 @@ def analyze_and_summarize_video(
     elif not title:
         title = extract_title_from_url_or_filename(source or "")
 
-    # Run the existing AI-Video-Assistant pipeline.
     bridge_result = {}
 
     if source:
@@ -800,7 +929,6 @@ def analyze_and_summarize_video(
             print(f"[AIService] Analysis pipeline failed: {exc}")
             bridge_result = {}
 
-    # Get transcript from this analysis result only.
     transcript = bridge_result.get("transcript", "")
 
     if not isinstance(transcript, str):
@@ -808,19 +936,16 @@ def analyze_and_summarize_video(
 
     transcript = transcript.strip()
 
-    # Generate study material only when a transcript exists.
     if transcript:
         study = _transcript_study_material(transcript, title)
     else:
         study = _empty_study_material()
 
-    # Thumbnail.
     thumbnail = (
         youtube_thumbnail
         or "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=800&q=80"
     )
 
-    # Tags are descriptive metadata, not generated study content.
     tags = ["#Education", "#VideoLearning", "#StudyNotes"]
 
     if video_id:
@@ -958,21 +1083,20 @@ STUDENT QUESTION:
 {user_query}
 """
 
-    answer = _gemini_generate(prompt)
+    response = _gemini_generate(prompt)
 
-    if answer:
-        return answer
+    if response:
+        return response
 
-    if not relevant:
+    # Transcript-grounded fallback when Gemini is unavailable.
+    if relevant:
         return (
-            f"I couldn't find information about that in the transcript "
-            f"for '{title}'."
+            "I couldn't reach the AI service right now. "
+            "Here are the most relevant passages from your transcript:\n\n"
+            + "\n".join(f"• {sentence}" for sentence in relevant[:5])
         )
 
     return (
-        f"Here are the closest passages from '{title}':\n\n"
-        + "\n\n".join(
-            f"• {line}"
-            for line in relevant[:5]
-        )
+        "I couldn't find relevant information in this video's transcript "
+        "to answer that question."
     )

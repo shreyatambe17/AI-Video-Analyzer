@@ -16,13 +16,19 @@ router = APIRouter(prefix="/api", tags=["Ingest"])
 
 
 # --------------------------------------------------
-# REQUEST MODEL
+# REQUEST MODELS
 # --------------------------------------------------
 
 class UrlIngestRequest(BaseModel):
     url: str
     language: Optional[str] = "english"
     options: Optional[Dict[str, bool]] = None
+
+
+class TranscriptIngestRequest(BaseModel):
+    transcript: str
+    title: Optional[str] = "Pasted Transcript"
+    language: Optional[str] = "english"
 
 
 # --------------------------------------------------
@@ -143,9 +149,7 @@ async def upload_video_file(
 
     total_bytes = 0
 
-    # --------------------------------------------------
     # SAVE UPLOADED FILE
-    # --------------------------------------------------
 
     try:
         with open(dest_path, "wb") as buffer:
@@ -205,9 +209,7 @@ async def upload_video_file(
         )
     )
 
-    # --------------------------------------------------
     # RUN AI ANALYSIS
-    # --------------------------------------------------
 
     try:
 
@@ -222,7 +224,6 @@ async def upload_video_file(
 
         validate_analysis(analysis)
 
-        # Build a new independent media record.
         new_media_item = build_media_item(
             file_id=file_id,
             analysis=analysis,
@@ -235,7 +236,6 @@ async def upload_video_file(
             media_url=f"/uploads/{save_filename}"
         )
 
-        # Save only after successful analysis.
         database.add_media(new_media_item)
 
     except HTTPException:
@@ -252,9 +252,7 @@ async def upload_video_file(
             detail="Video processing failed. Please try again."
         )
 
-    # --------------------------------------------------
     # LOG SUCCESSFUL UPLOAD
-    # --------------------------------------------------
 
     analysis_event_publisher.publish(
         AnalysisCompleted(
@@ -295,9 +293,7 @@ def ingest_video_url(payload: UrlIngestRequest):
 
     title = ai_service.extract_title_from_url_or_filename(url)
 
-    # --------------------------------------------------
     # RUN AI ANALYSIS
-    # --------------------------------------------------
 
     try:
 
@@ -324,7 +320,6 @@ def ingest_video_url(payload: UrlIngestRequest):
             source_url=url
         )
 
-        # Save this video under its own unique ID.
         database.add_media(new_media_item)
 
     except HTTPException:
@@ -339,14 +334,93 @@ def ingest_video_url(payload: UrlIngestRequest):
             detail="Failed to process the video URL. Please try again."
         )
 
-    # --------------------------------------------------
     # LOG SUCCESSFUL INGESTION
-    # --------------------------------------------------
 
     analysis_event_publisher.publish(
         AnalysisCompleted(
             activity_type="summary",
             title=f"Generated summary - {new_media_item['title']}",
+            color="green",
+            media_id=file_id
+        )
+    )
+
+    return {
+        "status": "success",
+        "media": new_media_item
+    }
+
+
+# --------------------------------------------------
+# INGEST PASTED TRANSCRIPT
+# --------------------------------------------------
+
+@router.post("/ingest/transcript")
+def ingest_pasted_transcript(payload: TranscriptIngestRequest):
+
+    transcript = payload.transcript.strip()
+
+    if not transcript:
+        raise HTTPException(
+            status_code=400,
+            detail="Transcript cannot be empty."
+        )
+
+    if len(transcript) > 65000:
+        raise HTTPException(
+            status_code=413,
+            detail="Transcript is too long. Maximum 65,000 characters."
+        )
+
+    title = (
+        payload.title.strip()
+        if payload.title and payload.title.strip()
+        else "Pasted Transcript"
+    )
+
+    selected_language = payload.language or "english"
+
+    file_id = f"vid-{uuid.uuid4().hex[:12]}"
+
+    try:
+
+        analysis = ai_service.analyze_pasted_transcript(
+            transcript=transcript,
+            title=title
+        )
+
+        validate_analysis(analysis)
+
+        new_media_item = build_media_item(
+            file_id=file_id,
+            analysis=analysis,
+            title=title,
+            media_type="Transcript",
+            size=f"{len(transcript)} characters",
+            duration="N/A",
+            language=selected_language
+        )
+
+        database.add_media(new_media_item)
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+
+        print(f"[Ingest] Transcript analysis failed: {error}")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not process the pasted transcript."
+        )
+
+    # LOG SUCCESSFUL TRANSCRIPT INGESTION
+
+    analysis_event_publisher.publish(
+        AnalysisCompleted(
+            activity_type="summary",
+            title=f"Generated study materials - {new_media_item['title']}",
             color="green",
             media_id=file_id
         )
@@ -384,9 +458,7 @@ def refresh_video_analysis(media_id: str):
 
     selected_language = media.get("language", "english")
 
-    # --------------------------------------------------
     # REANALYZE THE SAME VIDEO
-    # --------------------------------------------------
 
     try:
 
